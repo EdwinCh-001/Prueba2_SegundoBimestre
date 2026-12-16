@@ -5,7 +5,10 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/config/map_config.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/fade_slide_in.dart';
+import '../../../core/widgets/press_scale.dart';
 import '../../chat/presentation/chat_page.dart';
 import '../../shared/domain/app_state.dart';
 
@@ -26,18 +29,61 @@ class _SupervisorPageState extends State<SupervisorPage> {
   String? duration;
   bool routeLoading = false;
   bool routeFailed = false;
+  bool _hasVehiclePosition = false;
+  bool _mapReady = false;
   DateTime? routeUpdatedAt;
+  DateTime? _lastNotifiedAlertAt;
 
   @override
   void initState() {
     super.initState();
     widget.appState.addListener(_onAppStateChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _calculateRoute());
+    _hasVehiclePosition = widget.appState.vehiclePosition != null;
+    final alert = widget.appState.lastAlertAt;
+    if (alert != null) _showAlertNotification(alert);
+    if (_hasVehiclePosition) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _calculateRoute());
+    }
   }
 
   void _onAppStateChanged() {
     if (!mounted) return;
+    final vehicle = widget.appState.vehiclePosition;
+    final alert = widget.appState.lastAlertAt;
+    if (alert != null) _showAlertNotification(alert);
+    if (vehicle != null && !_hasVehiclePosition) {
+      _hasVehiclePosition = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _mapReady) _mapController.move(vehicle, 13);
+      });
+      _calculateRoute();
+    } else if (vehicle == null) {
+      _hasVehiclePosition = false;
+    }
     setState(() {});
+  }
+
+  void _showAlertNotification(DateTime alertAt) {
+    if (_lastNotifiedAlertAt == alertAt) return;
+    _lastNotifiedAlertAt = alertAt;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Row(
+              children: [
+                Icon(Icons.warning_amber_rounded, color: Colors.white),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text('Alerta: dos frenazos en menos de un minuto.'),
+                ),
+              ],
+            ),
+          ),
+        );
+    });
   }
 
   @override
@@ -47,11 +93,16 @@ class _SupervisorPageState extends State<SupervisorPage> {
   }
 
   Future<void> _calculateRoute() async {
+    final vehicle = widget.appState.vehiclePosition;
+    if (vehicle == null) return;
     setState(() {
       routeLoading = true;
       routeFailed = false;
+      routeUpdatedAt = null;
+      distance = null;
+      duration = null;
+      routePoints = [];
     });
-    final vehicle = widget.appState.vehiclePosition;
     final uri = Uri.parse(
       'https://router.project-osrm.org/route/v1/driving/'
       '${vehicle.longitude},${vehicle.latitude};'
@@ -60,19 +111,21 @@ class _SupervisorPageState extends State<SupervisorPage> {
     );
 
     try {
-      final response = await http.get(uri);
+      final response = await http.get(uri).timeout(const Duration(seconds: 15));
       if (response.statusCode != 200) throw Exception('route error');
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final route = (data['routes'] as List).first as Map<String, dynamic>;
       final meters = (route['distance'] as num).toDouble();
       final seconds = (route['duration'] as num).toDouble();
-      final coordinates =
-          ((route['geometry']['coordinates'] as List)).cast<List>();
+      final coordinates = ((route['geometry']['coordinates'] as List))
+          .cast<List>();
       final points = coordinates
-          .map((point) => LatLng(
-                (point[1] as num).toDouble(),
-                (point[0] as num).toDouble(),
-              ))
+          .map(
+            (point) => LatLng(
+              (point[1] as num).toDouble(),
+              (point[0] as num).toDouble(),
+            ),
+          )
           .toList();
       if (!mounted) return;
       setState(() {
@@ -83,12 +136,15 @@ class _SupervisorPageState extends State<SupervisorPage> {
             ? '${(seconds / 3600).toStringAsFixed(1)} h'
             : '${(seconds / 60).ceil()} min';
         routePoints = points;
-        routeUpdatedAt = DateTime.now();
         routeLoading = false;
+        routeUpdatedAt = DateTime.now();
       });
       if (points.isNotEmpty) {
         _mapController.fitCamera(
-          CameraFit.coordinates(coordinates: points, padding: const EdgeInsets.all(40)),
+          CameraFit.coordinates(
+            coordinates: points,
+            padding: const EdgeInsets.all(40),
+          ),
         );
       }
     } catch (_) {
@@ -109,107 +165,101 @@ class _SupervisorPageState extends State<SupervisorPage> {
   @override
   Widget build(BuildContext context) {
     final vehicle = widget.appState.vehiclePosition;
+    final mapCenter = vehicle ?? destination;
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        backgroundColor: AppColors.navy,
+        backgroundColor: AppColors.deep,
         foregroundColor: Colors.white,
-        surfaceTintColor: AppColors.navy,
-        toolbarHeight: 64,
-        title: const Text('RutaSegura',
-            style: TextStyle(
-                color: Colors.white,
-                fontSize: 24,
-                fontWeight: FontWeight.w700)),
+        surfaceTintColor: AppColors.deep,
+        title: const Text(
+          'Panel supervisor',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 16),
-            child: TextButton(
-              onPressed: _exit,
-              style: TextButton.styleFrom(
-                backgroundColor: const Color(0xFFDCE6EF),
-                foregroundColor: AppColors.ink,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
+            child: PressScale(
+              child: TextButton(
+                onPressed: _exit,
+                style: TextButton.styleFrom(
+                  backgroundColor: AppColors.surface,
+                  foregroundColor: AppColors.ink,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: const Text('Salir'),
               ),
-              child: const Text('Salir'),
             ),
           ),
         ],
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(24),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: EdgeInsets.only(left: 16, bottom: 8),
-              child: Text('Panel de Supervisor - Monitoreo En Vivo',
-                  style: TextStyle(color: Colors.white70, fontSize: 13)),
-            ),
-          ),
-        ),
       ),
       body: Column(
         children: [
-          AnimatedBuilder(
-            animation: widget.appState,
-            builder: (context, _) {
-              final alert = widget.appState.lastAlertAt;
-              if (alert == null) return const SizedBox.shrink();
-              return Container(
+          if (widget.appState.lastAlertAt case final alert?)
+            FadeSlideIn(
+              key: ValueKey(alert),
+              child: Container(
                 margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
                 width: double.infinity,
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
                   color: AppColors.alertBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                      color: AppColors.alertBorder, width: 1.5),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.alertAccent, width: 1.5),
                 ),
-                child: const Row(
+                child: const Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.warning_amber_rounded,
-                        color: AppColors.alertBorder),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('ALERTA: CONDUCCIÓN BRUSCA',
-                              style: TextStyle(
-                                  color: AppColors.alertText,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700)),
-                          SizedBox(height: 4),
-                          Text(
-                            'Se detectaron dos frenazos antes de que pasara un minuto',
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.warning_amber_rounded,
+                          color: AppColors.alertAccent,
+                        ),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Conducción brusca detectada',
                             style: TextStyle(
-                                color: AppColors.alertText, fontSize: 15),
+                              color: AppColors.alertAccent,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: 4),
+                    Text(
+                      'Se registraron dos frenazos en menos de un minuto. Revisa el chat para más información.',
+                      style: TextStyle(color: AppColors.ink, fontSize: 14),
                     ),
                   ],
                 ),
-              );
-            },
-          ),
+              ),
+            ),
           Container(
             margin: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.border),
               boxShadow: const [
                 BoxShadow(
-                    color: Color(0x14000000),
-                    blurRadius: 16,
-                    offset: Offset(0, 4))
+                  color: Color(0x0A141A19),
+                  blurRadius: 14,
+                  offset: Offset(0, 3),
+                ),
               ],
             ),
-            child: routeFailed
-                ? _buildRouteError()
-                : _buildEtaContent(),
+            child: routeFailed ? _buildRouteError() : _buildEtaContent(),
           ),
           Expanded(
             child: Stack(
@@ -218,56 +268,98 @@ class _SupervisorPageState extends State<SupervisorPage> {
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: ClipRRect(
                     borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(16)),
+                      top: Radius.circular(16),
+                    ),
                     child: FlutterMap(
                       mapController: _mapController,
-                      options:
-                          MapOptions(initialCenter: vehicle, initialZoom: 13),
+                      options: MapOptions(
+                        initialCenter: mapCenter,
+                        initialZoom: 13,
+                        onMapReady: () {
+                          _mapReady = true;
+                          final currentPosition =
+                              widget.appState.vehiclePosition;
+                          if (currentPosition != null && vehicle == null) {
+                            _mapController.move(currentPosition, 13);
+                          }
+                        },
+                      ),
                       children: [
-                        TileLayer(
-                          urlTemplate:
-                              'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-                          userAgentPackageName: 'com.example.prueba2',
-                        ),
-                        if (routePoints.isNotEmpty)
-                          PolylineLayer(
-                            polylines: [
-                              Polyline(
-                                  points: routePoints,
-                                  strokeWidth: 6,
-                                  color: const Color(0xFF2F6FE4)),
-                            ],
+                        if (MapConfig.apiKey.isNotEmpty) ...[
+                          TileLayer(
+                            urlTemplate: MapConfig.tileUrl(),
+                            userAgentPackageName: 'com.example.prueba2',
+                          ),
+                        ] else
+                          const ColoredBox(
+                            color: Color(0xFFF3F5F8),
+                            child: Center(
+                              child: Padding(
+                                padding: EdgeInsets.all(16),
+                                child: Text(
+                                  'Configura CARTO_API_KEY para mostrar el mapa.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         MarkerLayer(
                           markers: [
-                            Marker(
-                              point: vehicle,
-                              width: 48,
-                              height: 48,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: AppColors.primary,
-                                  shape: BoxShape.circle,
-                                  border:
-                                      Border.all(color: Colors.white, width: 3),
+                            if (vehicle != null)
+                              Marker(
+                                point: vehicle,
+                                width: 48,
+                                height: 48,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: AppColors.vehicle,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white,
+                                      width: 3,
+                                    ),
+                                  ),
+                                  child: const Icon(
+                                    Icons.directions_car,
+                                    color: Colors.white,
+                                  ),
                                 ),
-                                child: const Icon(Icons.directions_car,
-                                    color: Colors.white),
                               ),
-                            ),
                             Marker(
                               point: destination,
-                              width: 48,
-                              height: 48,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: AppColors.navy,
-                                  borderRadius: BorderRadius.circular(24),
-                                  border:
-                                      Border.all(color: Colors.white, width: 2),
-                                ),
-                                child: const Icon(Icons.flag,
-                                    color: Colors.white),
+                              width: 166,
+                              height: 82,
+                              alignment: Alignment.bottomCenter,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 9,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.surface,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      'Punto de Entrega',
+                                      style: TextStyle(
+                                        color: AppColors.ink,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.location_on,
+                                    color: AppColors.vehicle,
+                                    size: 38,
+                                  ),
+                                ],
                               ),
                             ),
                           ],
@@ -278,51 +370,67 @@ class _SupervisorPageState extends State<SupervisorPage> {
                 ),
                 Positioned(
                   left: 28,
+                  bottom: 96,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 3,
+                    ),
+                    color: Colors.white.withValues(alpha: 0.85),
+                    child: const Text(
+                      '© OpenStreetMap · CARTO',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 28,
                   right: 28,
                   bottom: 16,
-                  child: Material(
-                    elevation: 8,
-                    borderRadius: BorderRadius.circular(16),
-                    child: InkWell(
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => ChatPage(
+                  child: PressScale(
+                    child: Material(
+                      elevation: 8,
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ChatPage(
                               appState: widget.appState,
-                              currentRole: 'Supervisor'),
-                        ),
-                      ),
-                      borderRadius: BorderRadius.circular(16),
-                      child: Container(
-                        height: 72,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.chat_bubble_outline,
-                                color: AppColors.navy),
-                            SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Chat con Conductor',
-                                      style: TextStyle(
-                                          fontSize: 17,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppColors.ink)),
-                                  Text('Última posición',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          color: AppColors.textSecondary)),
-                                ],
-                              ),
+                              currentRole: 'Supervisor',
                             ),
-                            Icon(Icons.chevron_right),
-                          ],
+                          ),
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        child: Container(
+                          height: 62,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(
+                                Icons.chat_bubble_outline,
+                                color: AppColors.deep,
+                              ),
+                              SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  'Chat con conductor',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.ink,
+                                  ),
+                                ),
+                              ),
+                              Icon(Icons.chevron_right),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -337,70 +445,175 @@ class _SupervisorPageState extends State<SupervisorPage> {
   }
 
   Widget _buildEtaContent() {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final hasPosition = widget.appState.vehiclePosition != null;
+    final routeStatus = !hasPosition
+        ? 'Esperando la ubicación del conductor para consultar la ruta.'
+        : routeLoading
+        ? 'Consultando la ruta por carretera...'
+        : routeUpdatedAt == null
+        ? 'La consulta se realiza al abrir o al tocar Actualizar.'
+        : 'Ruta actualizada a las ${_formatTime(routeUpdatedAt!)}.';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Icon(Icons.alt_route, color: AppColors.primary),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Tiempo estimado de llegada',
-                  style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.ink)),
-              const SizedBox(height: 8),
-              Text('Distancia: ${distance ?? 'Calculando...'}',
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w700)),
-              Text('Tiempo por carretera: ${duration ?? 'Calculando...'}',
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w700)),
-            ],
+        const Text(
+          'Tiempo estimado de llegada',
+          style: TextStyle(
+            color: AppColors.ink,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
           ),
         ),
-        Column(
+        const SizedBox(height: 4),
+        Text(
+          routeStatus,
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        const SizedBox(height: 12),
+        Row(
           children: [
-            OutlinedButton.icon(
-              onPressed: routeLoading ? null : _calculateRoute,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('Actualizar'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.ink,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
+            Expanded(
+              child: _EtaValue(
+                label: 'Distancia',
+                value:
+                    distance ??
+                    (routeLoading
+                        ? 'Calculando'
+                        : widget.appState.vehiclePosition == null
+                        ? '—'
+                        : 'Calculando'),
               ),
             ),
-            if (routeUpdatedAt != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  'Actualizado hace ${DateTime.now().difference(routeUpdatedAt!).inSeconds}s',
-                  style: const TextStyle(
-                      fontSize: 13, color: AppColors.textSecondary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _EtaValue(
+                label: 'Por carretera',
+                value:
+                    duration ??
+                    (routeLoading
+                        ? 'Calculando'
+                        : widget.appState.vehiclePosition == null
+                        ? '—'
+                        : 'Calculando'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerRight,
+          child: PressScale(
+            child: OutlinedButton(
+              onPressed: routeLoading || widget.appState.vehiclePosition == null
+                  ? null
+                  : _calculateRoute,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.deep,
+                side: const BorderSide(color: AppColors.border),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
                 ),
               ),
-          ],
+              child: routeLoading
+                  ? const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                        SizedBox(width: 8),
+                        Text('Consultando ruta...'),
+                      ],
+                    )
+                  : const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.refresh, size: 18),
+                        SizedBox(width: 8),
+                        Text('Actualizar'),
+                      ],
+                    ),
+            ),
+          ),
         ),
       ],
     );
   }
 
   Widget _buildRouteError() {
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Expanded(
-          child: Text('No se pudo calcular el tiempo de llegada',
-              style: TextStyle(
-                  color: AppColors.alertText,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700)),
+        const Text(
+          'No se pudo calcular el tiempo de llegada',
+          style: TextStyle(
+            color: AppColors.alertAccent,
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+          ),
         ),
-        OutlinedButton(
-          onPressed: _calculateRoute,
-          child: const Text('Reintentar'),
+        const SizedBox(height: 4),
+        const Text(
+          'Comprueba la conexión e inténtalo de nuevo.',
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: PressScale(
+            child: OutlinedButton(
+              onPressed: routeLoading ? null : _calculateRoute,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.deep,
+                side: const BorderSide(color: AppColors.border),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: const Text('Reintentar'),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _formatTime(DateTime time) {
+    return '${time.hour.toString().padLeft(2, '0')}:'
+        '${time.minute.toString().padLeft(2, '0')}';
+  }
+}
+
+class _EtaValue extends StatelessWidget {
+  const _EtaValue({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 3),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value,
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              color: AppColors.ink,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
         ),
       ],
     );

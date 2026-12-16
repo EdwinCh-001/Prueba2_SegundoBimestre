@@ -1,14 +1,16 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/press_scale.dart';
 import '../../chat/presentation/chat_page.dart';
 import '../../shared/domain/app_state.dart';
+import '../domain/acceleration_magnitude.dart';
 
 class DriverPage extends StatefulWidget {
   const DriverPage({super.key, required this.appState});
@@ -20,16 +22,18 @@ class DriverPage extends StatefulWidget {
 }
 
 class _DriverPageState extends State<DriverPage> {
-  final MapController _mapController = MapController();
-  StreamSubscription<UserAccelerometerEvent>? _sensorSubscription;
+  final LinearAccelerationFilter _accelerationFilter =
+      LinearAccelerationFilter();
+  StreamSubscription<AccelerometerEvent>? _sensorSubscription;
   Timer? _positionTimer;
+  Timer? _sensorTimeoutTimer;
   double acceleration = 0;
   bool isSimulated = false;
+  bool sensorUnavailable = false;
+  bool _receivedSensorSample = false;
   bool locationDenied = false;
-  LatLng position = const LatLng(-0.2105, -78.4910);
+  LatLng? position;
   DateTime? lastBrakingAt;
-
-  static const destination = LatLng(-0.2105, -78.4910);
 
   @override
   void initState() {
@@ -40,15 +44,46 @@ class _DriverPageState extends State<DriverPage> {
 
   void _startSensor() {
     _sensorSubscription?.cancel();
+    _sensorTimeoutTimer?.cancel();
+    _accelerationFilter.reset();
+    _receivedSensorSample = false;
+    sensorUnavailable = false;
     if (isSimulated) return;
     _sensorSubscription =
-        userAccelerometerEventStream().listen((event) {
-      final value = event.x.abs() + event.y.abs() + event.z.abs();
-      if (!mounted) return;
-      setState(() => acceleration = value);
-      if (value >= 7.8) {
-        _detectBraking();
-      }
+        accelerometerEventStream(samplingPeriod: SensorInterval.uiInterval)
+            .listen(
+              (event) {
+                final value = _accelerationFilter.addSample(
+                  event.x,
+                  event.y,
+                  event.z,
+                );
+                if (!mounted) return;
+                if (!_receivedSensorSample) {
+                  _receivedSensorSample = true;
+                  _sensorTimeoutTimer?.cancel();
+                }
+                setState(() {
+                  acceleration = value;
+                  sensorUnavailable = false;
+                });
+                if (value >= 7.8) {
+                  _detectBraking();
+                }
+              },
+              onError: (Object _) {
+                if (!mounted) return;
+                _sensorTimeoutTimer?.cancel();
+                setState(() {
+                  acceleration = 0;
+                  sensorUnavailable = true;
+                });
+              },
+              cancelOnError: true,
+            );
+    _sensorTimeoutTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted || _receivedSensorSample || isSimulated) return;
+      setState(() => sensorUnavailable = true);
     });
   }
 
@@ -59,34 +94,46 @@ class _DriverPageState extends State<DriverPage> {
       return;
     }
     lastBrakingAt = now;
-    await widget.appState.recordBraking(position: position);
+    final currentPosition = position;
+    if (currentPosition == null) {
+      if (mounted) setState(() => locationDenied = true);
+      return;
+    }
+    await widget.appState.recordBraking(position: currentPosition);
   }
 
   Future<void> _requestLocation() async {
-    bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-    if (!serviceEnabled) {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (!mounted) return;
+        setState(() => locationDenied = true);
+        return;
+      }
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (!mounted) return;
+        setState(() => locationDenied = true);
+        return;
+      }
+
+      if (!mounted) return;
+      setState(() => locationDenied = false);
+      await _sendCurrentPosition();
+      _positionTimer?.cancel();
+      _positionTimer = Timer.periodic(
+        const Duration(seconds: 15),
+        (_) => _sendCurrentPosition(),
+      );
+    } catch (_) {
       if (!mounted) return;
       setState(() => locationDenied = true);
-      return;
     }
-
-    LocationPermission permission = await Geolocator.checkPermission();
-    if (permission == LocationPermission.denied) {
-      permission = await Geolocator.requestPermission();
-    }
-    if (permission == LocationPermission.denied ||
-        permission == LocationPermission.deniedForever) {
-      if (!mounted) return;
-      setState(() => locationDenied = true);
-      return;
-    }
-
-    if (!mounted) return;
-    setState(() => locationDenied = false);
-    await _sendCurrentPosition();
-    _positionTimer?.cancel();
-    _positionTimer =
-        Timer.periodic(const Duration(seconds: 15), (_) => _sendCurrentPosition());
   }
 
   Future<void> _sendCurrentPosition() async {
@@ -98,8 +145,10 @@ class _DriverPageState extends State<DriverPage> {
       );
       final current = LatLng(result.latitude, result.longitude);
       if (!mounted) return;
-      setState(() => position = current);
-      _mapController.move(current, _mapController.camera.zoom);
+      setState(() {
+        position = current;
+        locationDenied = false;
+      });
       await widget.appState.sendPosition(current);
     } catch (_) {
       if (!mounted) return;
@@ -123,6 +172,7 @@ class _DriverPageState extends State<DriverPage> {
   void _exit() {
     _positionTimer?.cancel();
     _sensorSubscription?.cancel();
+    _sensorTimeoutTimer?.cancel();
     widget.appState.exitRole();
     Navigator.of(context).pop();
   }
@@ -131,134 +181,107 @@ class _DriverPageState extends State<DriverPage> {
   void dispose() {
     _positionTimer?.cancel();
     _sensorSubscription?.cancel();
+    _sensorTimeoutTimer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final last = widget.appState.lastBrakingAt;
     return Scaffold(
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        title: const Text('RutaSegura',
-            style: TextStyle(
-                color: AppColors.ink, fontWeight: FontWeight.w700)),
+        title: Text(
+          'Conductor',
+          style: Theme.of(context).textTheme.titleLarge
+              ?.copyWith(color: AppColors.ink, fontWeight: FontWeight.w700),
+        ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 16),
-            child: TextButton.icon(
-              onPressed: _exit,
-              icon: const Icon(Icons.logout, size: 18),
-              label: const Text('Salir'),
-              style: TextButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
+            child: PressScale(
+              child: TextButton(
+                onPressed: _exit,
+                style: TextButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                child: const Text('Salir'),
               ),
             ),
           ),
         ],
-        bottom: const PreferredSize(
-          preferredSize: Size.fromHeight(24),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: EdgeInsets.only(left: 16, bottom: 8),
-              child: Text('Conductor: Ruta #04',
-                  style:
-                      TextStyle(fontSize: 13, color: AppColors.textSecondary)),
-            ),
-          ),
-        ),
       ),
       body: SafeArea(
         top: false,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
           children: [
             if (locationDenied)
               Container(
                 margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: AppColors.alertBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.alertBorder),
+                  color: AppColors.systemBg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppColors.systemBorder),
                 ),
-                child: const Text(
-                  'Se necesita tu ubicación para compartir la posición del vehículo y mostrarla al supervisor.',
-                  style: TextStyle(color: AppColors.alertText),
+                child: const Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.location_on_outlined,
+                      color: AppColors.alertAccent,
+                    ),
+                    SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Necesitamos tu ubicación para mostrar el vehículo al supervisor y calcular la llegada.',
+                        style: TextStyle(color: AppColors.ink, fontSize: 15),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             _buildAccelerometerCard(),
-            const SizedBox(height: 12),
-            _buildLastBrakingCard(last),
-            const SizedBox(height: 12),
-            _buildMapCard(),
-            const SizedBox(height: 12),
-            _buildTelemetryCard(),
           ],
         ),
       ),
-      bottomNavigationBar: Container(
-        height: 72,
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          boxShadow: [
-            BoxShadow(
-              color: Color(0x18000000),
-              blurRadius: 12,
-              offset: Offset(0, -2),
-            )
-          ],
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: TextButton(
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: PressScale(
+            child: SizedBox(
+              height: 52,
+              width: double.infinity,
+              child: ElevatedButton.icon(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => ChatPage(
-                        appState: widget.appState, currentRole: 'Conductor'),
+                      appState: widget.appState,
+                      currentRole: 'Conductor',
+                    ),
                   ),
                 ),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.chat_bubble_outline, color: AppColors.primary),
-                    SizedBox(width: 8),
-                    Text('Chat',
-                        style: TextStyle(
-                            color: AppColors.ink,
-                            fontWeight: FontWeight.w700)),
-                  ],
+                icon: const Icon(Icons.chat_bubble_outline),
+                label: const Text('Chat'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.deep,
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),
-            const SizedBox(
-              height: 48,
-              child: VerticalDivider(color: AppColors.border),
-            ),
-            Expanded(
-              child: TextButton(
-                onPressed: _requestLocation,
-                child: const Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.location_on_outlined, color: AppColors.primary),
-                    Text('Punto de Entrega',
-                        style: TextStyle(
-                            color: AppColors.ink,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13)),
-                  ],
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -272,7 +295,10 @@ class _DriverPageState extends State<DriverPage> {
         borderRadius: BorderRadius.circular(16),
         boxShadow: const [
           BoxShadow(
-              color: Color(0x14000000), blurRadius: 16, offset: Offset(0, 4))
+            color: Color(0x14000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
         ],
       ),
       child: Column(
@@ -280,70 +306,94 @@ class _DriverPageState extends State<DriverPage> {
         children: [
           const Row(
             children: [
-              Icon(Icons.speed_outlined, color: AppColors.primary),
+              Icon(Icons.speed_outlined, color: AppColors.sage),
               SizedBox(width: 8),
-              Text('Acelerómetro & Conducción',
-                  style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.ink)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  height: 96,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF7F9FB),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(Icons.speed,
-                      size: 72,
-                      color: acceleration >= 7.8
-                          ? AppColors.danger
-                          : AppColors.success),
+              Text(
+                'Acelerómetro',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.ink,
                 ),
               ),
-              const SizedBox(width: 16),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 132,
+                height: 94,
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween<double>(end: acceleration),
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 300),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, value, _) => CustomPaint(
+                    painter: _AccelerometerGaugePainter(value: value),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Desaceleración',
-                        style: TextStyle(
-                            fontSize: 15, color: AppColors.textSecondary)),
+                    const Text(
+                      'Aceleración del teléfono',
+                      style: TextStyle(
+                        fontSize: 15,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
                     const SizedBox(height: 4),
-                    Text('${acceleration.toStringAsFixed(1)} m/s²',
-                        style: const TextStyle(
+                    Text(
+                      '${acceleration.toStringAsFixed(2)} m/s²',
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(
                             fontSize: 28,
                             fontWeight: FontWeight.w700,
-                            color: AppColors.ink)),
+                            color: AppColors.ink,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                    ),
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
                       decoration: BoxDecoration(
-                        color: AppColors.successSoft,
+                        color: AppColors.soft,
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                              isSimulated
-                                  ? Icons.science_outlined
-                                  : Icons.check_circle_outline,
-                              size: 18,
-                              color: AppColors.success),
+                            isSimulated
+                                ? Icons.science_outlined
+                                : sensorUnavailable
+                                ? Icons.sensors_off_outlined
+                                : Icons.sensors,
+                            size: 18,
+                            color: AppColors.sage,
+                          ),
                           const SizedBox(width: 4),
-                          Text(isSimulated ? 'Sensor Simulado' : 'Sensor Real',
-                              style: const TextStyle(
-                                  color: AppColors.success,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600)),
+                          Text(
+                            isSimulated
+                                ? 'Lectura simulada'
+                                : sensorUnavailable
+                                ? 'Sensor real no disponible'
+                                : 'Sensor real',
+                            style: const TextStyle(
+                              color: AppColors.deep,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -355,164 +405,112 @@ class _DriverPageState extends State<DriverPage> {
           const SizedBox(height: 12),
           Row(
             children: [
-              const Text('Modo simulado',
-                  style: TextStyle(fontSize: 13, color: AppColors.textSecondary)),
-              const Spacer(),
+              const Expanded(
+                child: Text(
+                  'Modo simulado',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ),
               Switch(
                 value: isSimulated,
                 onChanged: _toggleSimulated,
-                activeThumbColor: AppColors.primary,
+                activeTrackColor: AppColors.sage,
               ),
             ],
           ),
-          SizedBox(
-            height: 48,
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: isSimulated ? _simulateBraking : null,
-              icon: const Icon(Icons.show_chart),
-              label: const Text('Simular Frenazo (+7.8 m/s²)'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppColors.ink,
-                side: const BorderSide(color: AppColors.border),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLastBrakingCard(DateTime? last) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.timer_outlined, color: AppColors.danger),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Text('Último Frenazo',
+          if (isSimulated) ...[
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Lectura simulada',
                 style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.ink)),
-          ),
-          Text(last == null ? 'Sin detectar' : 'Registrado',
-              style: const TextStyle(
+                  color: AppColors.textSecondary,
                   fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.danger)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMapCard() {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: SizedBox(
-        height: 280,
-        child: Stack(
-          children: [
-            FlutterMap(
-              mapController: _mapController,
-              options: MapOptions(initialCenter: position, initialZoom: 13),
-              children: [
-                TileLayer(
-                  urlTemplate:
-                      'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
-                  userAgentPackageName: 'com.example.prueba2',
-                ),
-                MarkerLayer(
-                  markers: [
-                    Marker(
-                      point: position,
-                      width: 48,
-                      height: 48,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: AppColors.primary,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 3),
-                        ),
-                        child:
-                            const Icon(Icons.directions_car, color: Colors.white),
-                      ),
-                    ),
-                    Marker(
-                      point: destination,
-                      width: 44,
-                      height: 44,
-                      child: const Icon(Icons.location_on,
-                          color: AppColors.navy, size: 44),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-            Positioned(
-              top: 12,
-              left: 12,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  color: AppColors.successSoft,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(locationDenied ? Icons.location_off : Icons.gps_fixed,
-                        size: 18, color: AppColors.success),
-                    const SizedBox(width: 6),
-                    Text(locationDenied ? 'GPS denegado' : 'GPS activo',
-                        style: const TextStyle(
-                            color: AppColors.success,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600)),
-                  ],
+                  fontWeight: FontWeight.w600,
                 ),
               ),
+            ),
+            Slider(
+              value: acceleration.clamp(0, 15).toDouble(),
+              min: 0,
+              max: 15,
+              onChanged: (value) => setState(() => acceleration = value),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTelemetryCard() {
-    final last = widget.appState.lastPositionSentAt;
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.timer_outlined, color: AppColors.success),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Text('Telemetría en tiempo real',
-                style: TextStyle(
-                    fontSize: 17,
+          PressScale(
+            child: SizedBox(
+              height: 48,
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _simulateBraking,
+                icon: const Icon(Icons.bolt_outlined),
+                label: const Text('Simular frenazo'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.deep,
+                  side: const BorderSide(color: AppColors.border),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
-                    color: AppColors.ink)),
+                  ),
+                ),
+              ),
+            ),
           ),
-          Text(last == null ? 'Sin enviar' : 'Enviada',
-              style: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textSecondary,
-                  fontWeight: FontWeight.w600)),
         ],
       ),
     );
   }
+}
+
+class _AccelerometerGaugePainter extends CustomPainter {
+  const _AccelerometerGaugePainter({required this.value});
+
+  final double value;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height - 8);
+    final radius = size.width * 0.42;
+    final arcRect = Rect.fromCircle(center: center, radius: radius);
+    const startAngle = math.pi;
+    final trackPaint = Paint()
+      ..color = AppColors.soft
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 12
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(arcRect, startAngle, math.pi, false, trackPaint);
+
+    final progress = (value / 15).clamp(0.0, 1.0);
+    final valuePaint = Paint()
+      ..color = value >= 7.8 ? AppColors.danger : AppColors.sage
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 12
+      ..strokeCap = StrokeCap.round;
+    canvas.drawArc(arcRect, startAngle, math.pi * progress, false, valuePaint);
+
+    final angle = startAngle + math.pi * progress;
+    final needleEnd = Offset(
+      center.dx + math.cos(angle) * (radius - 10),
+      center.dy + math.sin(angle) * (radius - 10),
+    );
+    canvas.drawLine(
+      center,
+      needleEnd,
+      Paint()
+        ..color = AppColors.deep
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(center, 5, Paint()..color = AppColors.deep);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AccelerometerGaugePainter oldDelegate) =>
+      oldDelegate.value != value;
 }

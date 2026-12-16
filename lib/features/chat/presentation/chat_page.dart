@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/fade_slide_in.dart';
+import '../../../core/widgets/press_scale.dart';
 import '../../shared/domain/app_state.dart';
 
 class ChatPage extends StatefulWidget {
@@ -20,34 +22,50 @@ class ChatPage extends StatefulWidget {
 class _ChatPageState extends State<ChatPage> {
   final TextEditingController _controller = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  int _lastMessageCount = 0;
+  ChatMessage? _lastMessage;
 
   @override
   void initState() {
     super.initState();
+    _updateMessageSnapshot();
     widget.appState.addListener(_onMessagesChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToLatest());
   }
 
   void _onMessagesChanged() {
     if (!mounted) return;
+    final messages = widget.appState.messages;
+    final latestMessage = messages.isEmpty ? null : messages.last;
+    if (_lastMessageCount == messages.length &&
+        identical(_lastMessage, latestMessage)) {
+      return;
+    }
+    _updateMessageSnapshot();
     setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToLatest());
+  }
+
+  void _updateMessageSnapshot() {
+    final messages = widget.appState.messages;
+    _lastMessageCount = messages.length;
+    _lastMessage = messages.isEmpty ? null : messages.last;
+  }
+
+  void _scrollToLatest() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      _scrollController.position.maxScrollExtent,
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOut,
+    );
   }
 
   Future<void> _send() async {
     final text = _controller.text.trim();
     if (text.isEmpty) return;
     _controller.clear();
-    await widget.appState.sendMessage(
-      sender: widget.currentRole,
-      text: text,
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    if (_scrollController.hasClients) {
-      _scrollController.animateTo(
-        _scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
-      );
-    }
+    await widget.appState.sendMessage(sender: widget.currentRole, text: text);
   }
 
   @override
@@ -62,52 +80,33 @@ class _ChatPageState extends State<ChatPage> {
   Widget build(BuildContext context) {
     final messages = widget.appState.messages;
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: AppColors.surface,
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.white,
-        toolbarHeight: 82,
-        titleSpacing: 16,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        toolbarHeight: 64,
+        titleSpacing: 12,
+        title: Row(
           children: [
-            Row(
-              children: [
-                TextButton.icon(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(Icons.chevron_left),
-                  label: const Text('Volver'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.primaryBright,
-                    padding: EdgeInsets.zero,
-                  ),
+            PressScale(
+              child: TextButton.icon(
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.arrow_back, size: 20),
+                label: const Text('Volver'),
+                style: TextButton.styleFrom(
+                  foregroundColor: AppColors.deep,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
-                const SizedBox(
-                    height: 28,
-                    child: VerticalDivider(color: AppColors.border)),
-                const Text('Chat - Ruta #04',
-                    style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.ink)),
-              ],
-            ),
-            const Padding(
-              padding: EdgeInsets.only(left: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('Conductor • Supervisor • ',
-                      style:
-                          TextStyle(fontSize: 13, color: AppColors.textSecondary)),
-                  Text('En línea',
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: AppColors.success,
-                          fontWeight: FontWeight.w600)),
-                ],
               ),
+            ),
+            const SizedBox(
+              height: 28,
+              child: VerticalDivider(color: AppColors.border),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              'Chat',
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(color: AppColors.ink, fontWeight: FontWeight.w700),
             ),
           ],
         ),
@@ -123,139 +122,202 @@ class _ChatPageState extends State<ChatPage> {
               controller: _scrollController,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
               itemCount: messages.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 16),
+              separatorBuilder: (_, _) => const SizedBox(height: 14),
               itemBuilder: (context, index) {
                 final message = messages[index];
+                final key = ValueKey(
+                  '${message.createdAt.microsecondsSinceEpoch}-$index',
+                );
                 if (message.isSystem) {
-                  return Center(
-                    child: Container(
-                      width: MediaQuery.sizeOf(context).width * 0.85,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AppColors.systemBg,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      child: Column(
-                        children: [
-                          const Icon(Icons.settings,
-                              color: Color(0xFFB7862B), size: 20),
-                          const SizedBox(height: 4),
-                          Text(message.text,
+                  return FadeSlideIn(
+                    key: key,
+                    child: Center(
+                      child: Container(
+                        width: MediaQuery.sizeOf(context).width * 0.86,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppColors.systemBg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.systemBorder),
+                        ),
+                        child: Column(
+                          children: [
+                            const Icon(
+                              Icons.warning_amber_rounded,
+                              color: AppColors.alertAccent,
+                              size: 21,
+                            ),
+                            const SizedBox(height: 4),
+                            const Text(
+                              'Sistema',
+                              style: TextStyle(
+                                color: AppColors.ink,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              message.text,
                               textAlign: TextAlign.center,
                               style: const TextStyle(
-                                  fontSize: 15, color: AppColors.ink)),
-                          const SizedBox(height: 4),
-                          Text(_formatTime(message.createdAt),
+                                fontSize: 15,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _formatTime(message.createdAt),
                               style: const TextStyle(
-                                  fontSize: 13,
-                                  color: AppColors.textSecondary)),
-                        ],
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   );
                 }
 
                 final isOwn = message.sender == widget.currentRole;
-                return Align(
-                  alignment:
-                      isOwn ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Container(
-                    constraints: BoxConstraints(
-                        maxWidth: MediaQuery.sizeOf(context).width * 0.80),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: isOwn
-                          ? AppColors.primaryBright
-                          : AppColors.bubbleIn,
-                      borderRadius: BorderRadius.only(
-                        topLeft: const Radius.circular(18),
-                        topRight: const Radius.circular(18),
-                        bottomLeft: Radius.circular(isOwn ? 18 : 4),
-                        bottomRight: Radius.circular(isOwn ? 4 : 18),
+                return FadeSlideIn(
+                  key: key,
+                  child: Align(
+                    alignment: isOwn
+                        ? Alignment.centerRight
+                        : Alignment.centerLeft,
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: MediaQuery.sizeOf(context).width * 0.8,
                       ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            message.text,
-                            style: TextStyle(
-                              fontSize: 15,
-                              color: isOwn
-                                  ? Colors.white
-                                  : AppColors.ink,
+                      child: Column(
+                        crossAxisAlignment: isOwn
+                            ? CrossAxisAlignment.end
+                            : CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(
+                              bottom: 4,
+                              left: 3,
+                              right: 3,
+                            ),
+                            child: Text(
+                              message.sender,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _formatTime(message.createdAt),
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: isOwn
-                                ? Colors.white70
-                                : AppColors.textSecondary,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 11,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isOwn ? AppColors.deep : AppColors.soft,
+                              borderRadius: BorderRadius.only(
+                                topLeft: const Radius.circular(14),
+                                topRight: const Radius.circular(14),
+                                bottomLeft: Radius.circular(isOwn ? 14 : 4),
+                                bottomRight: Radius.circular(isOwn ? 4 : 14),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    message.text,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      color: isOwn
+                                          ? Colors.white
+                                          : AppColors.ink,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  _formatTime(message.createdAt),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: isOwn
+                                        ? Colors.white70
+                                        : AppColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );
               },
             ),
           ),
-          Container(
-            padding: EdgeInsets.fromLTRB(
-                12, 8, 12, 8 + MediaQuery.viewPaddingOf(context).bottom),
-            decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: AppColors.border)),
-              color: Colors.white,
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.mic_none,
-                    color: AppColors.textSecondary, size: 24),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    controller: _controller,
-                    decoration: InputDecoration(
-                      hintText: 'Escribir mensaje...',
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 14),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: AppColors.border),
+          SafeArea(
+            top: false,
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+              decoration: const BoxDecoration(
+                border: Border(top: BorderSide(color: AppColors.border)),
+                color: AppColors.surface,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      decoration: InputDecoration(
+                        hintText: 'Escribir mensaje...',
+                        hintStyle: const TextStyle(
+                          color: AppColors.textSecondary,
+                        ),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 14,
+                        ),
+                        filled: true,
+                        fillColor: AppColors.background,
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: AppColors.border),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: const BorderSide(color: AppColors.deep),
+                        ),
                       ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide:
-                            const BorderSide(color: AppColors.primaryBright),
+                      onSubmitted: (_) => _send(),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  PressScale(
+                    child: SizedBox(
+                      width: 48,
+                      height: 48,
+                      child: IconButton(
+                        onPressed: _send,
+                        style: IconButton.styleFrom(
+                          backgroundColor: AppColors.deep,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                        ),
+                        icon: const Icon(Icons.send, size: 20),
                       ),
                     ),
-                    onSubmitted: (_) => _send(),
                   ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 48,
-                  height: 48,
-                  child: IconButton(
-                    onPressed: _send,
-                    style: IconButton.styleFrom(
-                      backgroundColor: AppColors.primaryBright,
-                      foregroundColor: Colors.white,
-                      shape: const CircleBorder(),
-                    ),
-                    icon: const Icon(Icons.send),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

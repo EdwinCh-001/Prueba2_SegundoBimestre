@@ -28,6 +28,8 @@
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Se necesita tu ubicación para compartir la posición del vehículo con el supervisor.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>RutaSegura utiliza el movimiento del dispositivo para detectar frenazos bruscos.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

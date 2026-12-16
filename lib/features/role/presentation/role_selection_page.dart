@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
-import '../../shared/domain/app_state.dart';
+import '../../../core/widgets/press_scale.dart';
 import '../../driver/presentation/driver_page.dart';
+import '../../shared/domain/app_state.dart';
 import '../../supervisor/presentation/supervisor_page.dart';
+import 'widgets/hero_illustration.dart';
 
 class RoleSelectionPage extends StatelessWidget {
   const RoleSelectionPage({super.key, required this.appState});
@@ -13,178 +15,204 @@ class RoleSelectionPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [Color(0xFFF7FAFC), Color(0xFFEEF3F8)],
-          ),
-        ),
-        child: SafeArea(
-          child: Column(
-            children: [
-              Container(
-                height: 76,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(bottom: BorderSide(color: AppColors.border)),
-                ),
-                child: const Row(
-                  children: [
-                    Icon(Icons.local_shipping_outlined,
-                        color: AppColors.primary, size: 48),
-                    SizedBox(width: 12),
-                    Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('RutaSegura',
-                            style: TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.ink)),
-                        Text('Sistema de Monitoreo',
-                            style: TextStyle(
-                                fontSize: 15, color: AppColors.textSecondary)),
-                      ],
-                    ),
-                  ],
-                ),
+      backgroundColor: AppColors.background,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              height: 76,
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              decoration: const BoxDecoration(
+                color: AppColors.surface,
+                border: Border(bottom: BorderSide(color: AppColors.border)),
               ),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Column(
+              child: Row(
+                children: [
+                  const _RouteLogo(),
+                  const SizedBox(width: 12),
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const SizedBox(height: 24),
-                      Container(
-                        height: 160,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF7FAFC),
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: const Icon(
-                          Icons.route_outlined,
-                          size: 112,
-                          color: AppColors.primary,
+                      Text(
+                        'RutaSegura',
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          color: AppColors.ink,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: 16),
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.all(24),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x14000000),
-                              blurRadius: 16,
-                              offset: Offset(0, 4),
-                            )
-                          ],
+                      Text(
+                        'Sistema de Monitoreo',
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(color: AppColors.textSecondary),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 20, 16, 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: Column(
+                      children: [
+                        const SizedBox(
+                          height: 205,
+                          width: double.infinity,
+                          child: HeroIllustration(),
                         ),
-                        child: Column(
-                          children: [
-                            const Text('Selección de rol',
-                                style: TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppColors.ink)),
-                            const SizedBox(height: 16),
-                            SizedBox(
-                              height: 56,
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
+                        const SizedBox(height: 16),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppColors.border),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x10141A19),
+                                blurRadius: 18,
+                                offset: Offset(0, 5),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                'Selección de rol',
+                                style: Theme.of(context).textTheme.titleLarge
+                                    ?.copyWith(
+                                      color: AppColors.ink,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                              ),
+                              const SizedBox(height: 18),
+                              _RoleButton(
+                                color: AppColors.sage,
+                                icon: Icons.directions_car_outlined,
+                                label: 'Entrar como conductor',
                                 onPressed: () => Navigator.of(context).push(
                                   MaterialPageRoute(
                                     builder: (_) =>
                                         DriverPage(appState: appState),
                                   ),
                                 ),
-                                icon: const Icon(Icons.directions_car),
-                                label: const Text('Entrar como conductor'),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.primary,
-                                  foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12)),
-                                  textStyle: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600),
-                                ),
                               ),
-                            ),
-                            const SizedBox(height: 16),
-                            SizedBox(
-                              height: 56,
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
+                              const SizedBox(height: 12),
+                              _RoleButton(
+                                color: AppColors.deep,
+                                icon: Icons.speed_outlined,
+                                label: 'Entrar como supervisor',
                                 onPressed: () => Navigator.of(context).push(
                                   MaterialPageRoute(
                                     builder: (_) =>
                                         SupervisorPage(appState: appState),
                                   ),
                                 ),
-                                icon: const Icon(Icons.analytics_outlined),
-                                label: const Text('Entrar como supervisor'),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppColors.teal,
-                                  foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(12)),
-                                  textStyle: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600),
-                                ),
                               ),
-                            ),
-                            const SizedBox(height: 16),
-                            const Text(
-                              'Selecciona tu rol para iniciar el seguimiento y comunicación',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  fontSize: 13,
-                                  color: AppColors.textSecondary),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                decoration: const BoxDecoration(
-                  border: Border(top: BorderSide(color: AppColors.border)),
-                ),
-                child: RichText(
-                  textAlign: TextAlign.center,
-                  text: const TextSpan(
-                    style: TextStyle(
-                        fontSize: 13, color: AppColors.textSecondary),
-                    children: [
-                      TextSpan(text: 'Conexión: '),
-                      TextSpan(
-                        text: 'Activo',
-                        style: TextStyle(
-                            color: AppColors.success,
-                            fontWeight: FontWeight.w600),
-                      ),
-                      TextSpan(text: '  |  Versión 1.0'),
-                    ],
-                  ),
-                ),
-              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RoleButton extends StatelessWidget {
+  const _RoleButton({
+    required this.color,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final Color color;
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return PressScale(
+      child: SizedBox(
+        height: 56,
+        width: double.infinity,
+        child: ElevatedButton(
+          onPressed: onPressed,
+          style: ElevatedButton.styleFrom(
+            backgroundColor: color,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            textStyle: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 22),
+              const SizedBox(width: 9),
+              Flexible(child: Text(label, textAlign: TextAlign.center)),
+              const SizedBox(width: 9),
+              const Icon(Icons.arrow_forward, size: 19),
             ],
           ),
         ),
       ),
     );
   }
+}
+
+class _RouteLogo extends StatelessWidget {
+  const _RouteLogo();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox(
+      width: 42,
+      height: 42,
+      child: CustomPaint(painter: _RouteLogoPainter()),
+    );
+  }
+}
+
+class _RouteLogoPainter extends CustomPainter {
+  const _RouteLogoPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(30, 7)
+      ..cubicTo(13, 7, 10, 17, 22, 21)
+      ..cubicTo(35, 25, 30, 35, 12, 35);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = AppColors.sage
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4
+        ..strokeCap = StrokeCap.round,
+    );
+    canvas.drawCircle(const Offset(30, 7), 3, Paint()..color = AppColors.deep);
+    canvas.drawCircle(const Offset(12, 35), 3, Paint()..color = AppColors.sage);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RouteLogoPainter oldDelegate) => false;
 }

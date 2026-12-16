@@ -1,23 +1,31 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  static const primary = Color(0xFF2F76B5);
-  static const primaryBright = Color(0xFF2B7BE0);
-  static const navy = Color(0xFF1F4E74);
-  static const teal = Color(0xFF2B5566);
-  static const ink = Color(0xFF111C2E);
-  static const textSecondary = Color(0xFF5B6472);
-  static const background = Color(0xFFF3F5F8);
+  static const sage = Color(0xFF537A6D);
+  static const deep = Color(0xFF264645);
+  static const background = Color(0xFFF8F8F4);
   static const surface = Color(0xFFFFFFFF);
-  static const border = Color(0xFFD5DAE1);
-  static const success = Color(0xFF1E8E4A);
-  static const successSoft = Color(0xFFDFF3E6);
-  static const danger = Color(0xFFD9342B);
-  static const alertBg = Color(0xFFFDEEC2);
-  static const alertBorder = Color(0xFFC8432F);
-  static const alertText = Color(0xFF8E1B12);
-  static const bubbleIn = Color(0xFFDBE9E8);
-  static const systemBg = Color(0xFFF0F0F0);
+  static const soft = Color(0xFFE5E7DB);
+  static const border = Color(0xFFDCDFD6);
+  static const ink = Color(0xFF141A19);
+  static const textSecondary = Color(0xFF66706C);
+  static const danger = Color(0xFFB4363C);
+  static const alertBg = Color(0xFFF8E1D6);
+  static const alertAccent = Color(0xFF9E4329);
+  static const systemBg = Color(0xFFFBF3E1);
+  static const systemBorder = Color(0xFFD99A3D);
+  static const mapDark = Color(0xFF344655);
+  static const vehicle = Color(0xFF3F86E0);
+
+  static const primary = sage;
+  static const primaryBright = deep;
+  static const navy = mapDark;
+  static const teal = deep;
+  static const success = sage;
+  static const successSoft = soft;
+  static const alertBorder = alertAccent;
+  static const alertText = alertAccent;
+  static const bubbleIn = soft;
 }
 
 ThemeData buildAppTheme() {
@@ -26,10 +34,16 @@ ThemeData buildAppTheme() {
     fontFamily: 'Inter',
     scaffoldBackgroundColor: AppColors.background,
     colorScheme: ColorScheme.fromSeed(
-      seedColor: AppColors.primary,
-      primary: AppColors.primary,
+      seedColor: AppColors.sage,
+      primary: AppColors.sage,
       surface: AppColors.surface,
       error: AppColors.danger,
+    ),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: AppColors.surface,
+      foregroundColor: AppColors.ink,
+      surfaceTintColor: AppColors.surface,
+      elevation: 0,
     ),
   );
 }
